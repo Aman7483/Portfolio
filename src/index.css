@@ -117,7 +117,7 @@ input:focus-visible, [role="dialog"]:focus-visible { outline: none; }
   background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--accent) 10%, transparent), transparent 45%);
 }
 .spot:hover::before { opacity: 1; }
-.spot > * { position: relative; }
+.spot > *:not(.absolute) { position: relative; }
 
 .marquee { mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
 .marquee-track { animation: marquee 40s linear infinite; }
@@ -133,3 +133,13 @@ input:focus-visible, [role="dialog"]:focus-visible { outline: none; }
 html.lenis, html.lenis body { height: auto; }
 .lenis.lenis-smooth { scroll-behavior: auto !important; }
 .lenis.lenis-stopped { overflow: clip; }
+
+/* React Flow (architecture diagrams) */
+.arch-flow .react-flow__edge-path { stroke: var(--faint); stroke-width: 1.4; transition: stroke .2s; }
+.arch-flow .react-flow__edge.is-hot .react-flow__edge-path { stroke: var(--accent); stroke-width: 1.8; }
+.arch-flow .react-flow__arrowhead polyline { stroke: var(--faint); fill: var(--faint); }
+.arch-flow .react-flow__edge-textbg { fill: var(--bg); }
+.arch-flow .react-flow__edge-text { fill: var(--muted); font: 10px "Geist Mono Variable", ui-monospace, monospace; }
+.arch-flow .react-flow__attribution { background: transparent; font-size: 9px; opacity: .55; }
+.arch-flow .react-flow__attribution a { color: var(--faint); }
+.arch-flow .react-flow__node { cursor: pointer; }

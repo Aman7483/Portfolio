@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { AnimatePresence, LazyMotion, MotionConfig, m } from 'motion/react'
+import NumberFlow from '@number-flow/react'
+import { Mark } from './Mark'
+import { arch } from './arch'
 import {
   agents,
   alsoShipped,
@@ -15,9 +19,42 @@ import {
   type Status,
 } from './content'
 import { Arrow, Chip, Monogram, Reveal, Section, useCopy, useLocalTime } from './ui'
-import { CommandMenu } from './CommandMenu'
+import { CaseDialog, preloadArch, spring } from './case'
 import { SystemGraph } from './SystemGraph'
 import { AgentReplay } from './AgentReplay'
+
+const CaseSheet = lazy(() => import('./CaseSheet'))
+const CommandMenu = lazy(() => import('./CommandMenu').then((r) => ({ default: r.CommandMenu })))
+const loadMotion = () => import('./motion-features').then((r) => r.default)
+
+type Cat = 'Checkout & storefront' | 'Platform & data' | 'Reliability & ops'
+const cats: ('All' | Cat)[] = ['All', 'Checkout & storefront', 'Platform & data', 'Reliability & ops']
+const catOf: Record<string, Cat> = {
+  'publication-sync': 'Platform & data',
+  vpim: 'Platform & data',
+  'checkout-suite': 'Checkout & storefront',
+  'paypal-threshold': 'Checkout & storefront',
+  'cash-audit': 'Platform & data',
+  'location-routing': 'Checkout & storefront',
+  'phantom-stock': 'Reliability & ops',
+  'checkout-monitor': 'Reliability & ops',
+  'order-safety': 'Reliability & ops',
+  'bulk-tags': 'Platform & data',
+  'sku-restrictions': 'Platform & data',
+  'vendor-debugging': 'Reliability & ops',
+}
+
+function useIsMobile() {
+  const q = '(max-width: 767px)'
+  const [mobile, setMobile] = useState(() => matchMedia(q).matches)
+  useEffect(() => {
+    const mq = matchMedia(q)
+    const on = () => setMobile(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return mobile
+}
 
 const nav = [
   { id: 'work', label: 'Work' },
@@ -65,6 +102,18 @@ export default function App() {
   const theme = useTheme()
   const open = useHashCase()
   const [menu, setMenu] = useState(false)
+  const mobile = useIsMobile()
+  useEffect(() => {
+    const idle = window.requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 1500))
+    idle(() => void import('./CommandMenu'))
+  }, [])
+  // the card a case study was opened from; the panel morphs out of (and back into) it
+  const [origin, setOrigin] = useState<string | null>(open?.slug ?? null)
+  const [lastOpen, setLastOpen] = useState<CaseStudy | null>(open)
+  useEffect(() => {
+    if (open) setLastOpen(open)
+    setOrigin((o) => (open ? o ?? open.slug : null))
+  }, [open])
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -78,6 +127,8 @@ export default function App() {
   }, [])
 
   return (
+    <MotionConfig reducedMotion="user" transition={spring}>
+    <LazyMotion features={loadMotion}>
     <div className="relative min-h-screen overflow-x-clip">
       <ScrollProgress />
       <div className="aurora pointer-events-none absolute inset-x-0 top-0 h-[900px]" aria-hidden />
@@ -88,7 +139,7 @@ export default function App() {
         <Marquee />
         <Impact />
         <Timeline />
-        <Work />
+        <Work origin={mobile ? null : origin} />
         <AlsoShipped />
         <Agents />
         <Approach />
@@ -98,11 +149,28 @@ export default function App() {
         <Contact />
       </main>
       <Footer onMenu={() => setMenu(true)} />
-      {open && <CaseDialog study={open} />}
-      {menu && <CommandMenu onClose={() => setMenu(false)} toggleTheme={theme.toggle} />}
+      {mobile ? (
+        lastOpen && (
+          <Suspense fallback={null}>
+            <CaseSheet study={lastOpen} open={!!open} />
+          </Suspense>
+        )
+      ) : (
+        <AnimatePresence>{open && origin && <CaseDialog key="case" study={open} origin={origin} />}</AnimatePresence>
+      )}
+      <AnimatePresence>
+        {menu && (
+          <Suspense key="menu" fallback={null}>
+            <CommandMenu onClose={() => setMenu(false)} toggleTheme={theme.toggle} />
+          </Suspense>
+        )}
+      </AnimatePresence>
     </div>
+    </LazyMotion>
+    </MotionConfig>
   )
 }
+
 
 function ScrollProgress() {
   const ref = useRef<HTMLDivElement>(null)
@@ -216,7 +284,7 @@ function Hero() {
       </Reveal>
       <Reveal delay={80}>
         <h1 className="mt-7 max-w-4xl text-[2.6rem] font-semibold leading-[1.02] tracking-[-0.035em] text-balance sm:text-7xl">
-          I build the <span className="font-serif text-[1.08em] font-normal italic tracking-normal text-accent">systems</span> an{' '}
+          I build the <Mark delay={1100} padding={2} strokeWidth={2.5}><span className="font-serif text-[1.08em] font-normal italic tracking-normal text-accent">systems</span></Mark> an{' '}
           <span className="whitespace-nowrap">e-commerce</span> business runs on.
         </h1>
       </Reveal>
@@ -325,32 +393,29 @@ function Marquee() {
   )
 }
 
-function CountUp({ value, prefix = '', suffix = '' }: { value: number; prefix?: string; suffix?: string }) {
+/** Odometer-style roll (NumberFlow) when the stat scrolls into view. Shows the real value if it is already on screen. */
+function Counter({ value, prefix = '', suffix = '' }: { value: number; prefix?: string; suffix?: string }) {
   const ref = useRef<HTMLSpanElement>(null)
   const [v, setV] = useState(value)
   useEffect(() => {
     const el = ref.current
-    if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const io = new IntersectionObserver(([e]) => {
-      if (!e.isIntersecting) return
-      io.disconnect()
-      if (e.boundingClientRect.top < innerHeight * 0.5) return
-      const t0 = performance.now(), d = 1100
-      const tick = (now: number) => {
-        const p = Math.min((now - t0) / d, 1)
-        setV(Math.round(value * (1 - Math.pow(1 - p, 3))))
-        if (p < 1) requestAnimationFrame(tick)
-      }
-      requestAnimationFrame(tick)
-    })
+    if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (el.getBoundingClientRect().top < innerHeight * 0.9) return
+    setV(0)
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (!e.isIntersecting) return
+        io.disconnect()
+        setV(value)
+      },
+      { threshold: 0.6 },
+    )
     io.observe(el)
     return () => io.disconnect()
   }, [value])
   return (
-    <span ref={ref} className="tabular-nums">
-      {prefix}
-      {v.toLocaleString()}
-      {suffix}
+    <span ref={ref}>
+      <NumberFlow value={v} prefix={prefix} suffix={suffix} className="tabular-nums" />
     </span>
   )
 }
@@ -362,7 +427,7 @@ function Impact() {
         {impact.map((m, i) => (
           <Reveal key={m.label} delay={i * 70} className="bg-bg p-6 sm:p-8">
             <p className="text-4xl font-semibold tracking-tight sm:text-5xl">
-              <CountUp value={m.value} prefix={m.prefix} suffix={m.suffix} />
+              <Counter value={m.value} prefix={m.prefix} suffix={m.suffix} />
             </p>
             <p className="mt-2 text-sm">{m.label}</p>
             <p className="mt-1 font-mono text-[11px] text-faint">{m.note}</p>
@@ -375,7 +440,7 @@ function Impact() {
 
 function Timeline() {
   return (
-    <Section id="timeline" label="Two years at Dookan" title={<>From first extension to <span className="font-serif font-normal italic">platform owner.</span></>}>
+    <Section id="timeline" label="Two years at Dookan" title={<>From first extension to <Mark type="circle" padding={8} delay={250}><span className="font-serif font-normal italic">platform owner.</span></Mark></>}>
       <div className="relative grid gap-4 md:grid-cols-3">
         <div className="pointer-events-none absolute left-0 right-0 top-[22px] hidden h-px bg-gradient-to-r from-transparent via-line to-transparent md:block" aria-hidden />
         {timeline.map((t, i) => (
@@ -402,52 +467,100 @@ function Timeline() {
   )
 }
 
-function Work() {
+function Work({ origin }: { origin: string | null }) {
+  const [cat, setCat] = useState<(typeof cats)[number]>('All')
+  const list = cat === 'All' ? work : work.filter((w) => catOf[w.slug] === cat)
   return (
-    <Section id="work" label="Selected work" title={<>Systems in production, <span className="font-serif font-normal italic">not side projects.</span></>}>
-      <div className="grid gap-4 md:grid-cols-6">
-        {work.map((w, i) => {
-          const span = i < 2 || (i >= 5 && i < 7) || i >= 10 ? 'md:col-span-3' : 'md:col-span-2'
-          const big = i < 2
+    <Section id="work" label="Selected work" title={<>Systems in production, <Mark delay={200}><span className="font-serif font-normal italic">not side projects.</span></Mark></>}>
+      <div className="-mt-4 mb-8 flex flex-wrap gap-1.5" role="group" aria-label="Filter case studies">
+        {cats.map((c) => {
+          const n = c === 'All' ? work.length : work.filter((w) => catOf[w.slug] === c).length
           return (
-            <Reveal key={w.slug} delay={(i % 3) * 70} className={span}>
-              <a
-                href={`#work/${w.slug}`}
-                className="spot group relative flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-surface p-6 transition duration-300 hover:-translate-y-1 hover:border-faint"
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <p className="font-mono text-[11px] uppercase tracking-wider text-faint">{w.kicker}</p>
-                  <span className="font-mono text-[11px] text-faint">{String(i + 1).padStart(2, '0')}</span>
-                </div>
-                <h3 className={`mt-3 font-semibold tracking-tight ${big ? 'text-2xl' : 'text-xl'}`}>{w.title}</h3>
-                <p className="mt-2 flex-1 text-[15px] leading-relaxed text-muted">{w.summary}</p>
-                {big && w.flow && (
-                  <div className="mt-5 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-muted">
-                    {w.flow.map((f, j) => (
-                      <span key={f} className="flex items-center gap-1.5">
-                        <span className="rounded border border-line bg-bg px-1.5 py-0.5">{f}</span>
-                        {j < w.flow!.length - 1 && <span className="text-accent">→</span>}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                <p className="mt-5 flex items-center gap-2 text-sm font-medium">
-                  <span className="size-1.5 rounded-full bg-accent" />
-                  {w.outcome}
-                </p>
-                <div className="mt-5 flex flex-wrap items-center gap-1.5">
-                  {w.stack.slice(0, big ? 5 : 3).map((s) => (
-                    <Chip key={s}>{s}</Chip>
-                  ))}
-                  <span className="ml-auto flex items-center gap-1 text-xs text-muted transition group-hover:text-fg">
-                    Read <Arrow className="transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-                  </span>
-                </div>
-              </a>
-            </Reveal>
+            <button
+              key={c}
+              onClick={() => setCat(c)}
+              aria-pressed={cat === c}
+              className={`relative rounded-full px-3.5 py-1.5 text-sm transition-colors ${cat === c ? 'text-bg' : 'text-muted hover:text-fg'}`}
+            >
+              {cat === c && <m.span layoutId="work-filter" className="absolute inset-0 rounded-full bg-fg" />}
+              <span className="relative">
+                {c} <span className="font-mono text-[11px] opacity-60">{n}</span>
+              </span>
+            </button>
           )
         })}
       </div>
+      <m.div layout className="grid gap-4 md:grid-cols-6">
+        <AnimatePresence mode="popLayout" initial={false}>
+          {list.map((w, i) => {
+            const all = cat === 'All'
+            const span = all
+              ? i < 2 || (i >= 5 && i < 7) || i >= 10 ? 'md:col-span-3' : 'md:col-span-2'
+              : list.length % 2 && i === list.length - 1 ? 'md:col-span-6' : 'md:col-span-3'
+            const big = all && i < 2
+            const n = work.indexOf(w)
+            const lifted = origin === w.slug
+            return (
+              <m.div
+                key={w.slug}
+                layout
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                className={span}
+              >
+                <Reveal delay={(i % 3) * 70} className="h-full">
+                  <m.a
+                    href={`#work/${w.slug}`}
+                    onPointerEnter={arch[w.slug] ? preloadArch : undefined}
+                    whileHover={{ y: -5 }}
+                    whileTap={{ scale: 0.985 }}
+                    animate={{ opacity: lifted ? 0 : 1 }}
+                    className="spot group relative isolate flex h-full flex-col overflow-hidden rounded-2xl p-6"
+                  >
+                    {!lifted && (
+                      <m.span
+                        layoutId={`case-${w.slug}`}
+                        className="absolute inset-0 -z-10 border border-line bg-surface transition-colors group-hover:border-faint"
+                        style={{ borderRadius: 16 }}
+                        aria-hidden
+                      />
+                    )}
+                    <div className="flex items-start justify-between gap-4">
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-faint">{w.kicker}</p>
+                      <span className="font-mono text-[11px] text-faint">{String(n + 1).padStart(2, '0')}</span>
+                    </div>
+                    <h3 className={`mt-3 font-semibold tracking-tight ${big ? 'text-2xl' : 'text-xl'}`}>{w.title}</h3>
+                    <p className="mt-2 flex-1 text-[15px] leading-relaxed text-muted">{w.summary}</p>
+                    {big && w.flow && (
+                      <div className="mt-5 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-muted">
+                        {w.flow.map((f, j) => (
+                          <span key={f} className="flex items-center gap-1.5">
+                            <span className="rounded border border-line bg-bg px-1.5 py-0.5">{f}</span>
+                            {j < w.flow!.length - 1 && <span className="text-accent">→</span>}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <p className="mt-5 flex items-center gap-2 text-sm font-medium">
+                      <span className="size-1.5 rounded-full bg-accent" />
+                      {w.outcome}
+                    </p>
+                    <div className="mt-5 flex flex-wrap items-center gap-1.5">
+                      {w.stack.slice(0, big ? 5 : 3).map((s) => (
+                        <Chip key={s}>{s}</Chip>
+                      ))}
+                      <span className="ml-auto flex items-center gap-1 text-xs text-muted transition group-hover:text-fg">
+                        {arch[w.slug] ? 'Explore' : 'Read'} <Arrow className="transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                      </span>
+                    </div>
+                  </m.a>
+                </Reveal>
+              </m.div>
+            )
+          })}
+        </AnimatePresence>
+      </m.div>
     </Section>
   )
 }
@@ -609,7 +722,7 @@ function Contact() {
           <div className="relative">
             <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">Contact</p>
             <h2 className="mt-4 max-w-3xl text-4xl font-semibold tracking-[-0.03em] text-balance sm:text-6xl">
-              Have a platform that needs an <span className="font-serif font-normal italic text-accent">owner?</span>
+              Have a platform that needs an <Mark type="circle" padding={10} delay={300}><span className="font-serif font-normal italic text-accent">owner?</span></Mark>
             </h2>
             <p className="mt-4 max-w-xl text-lg text-muted">
               I’m open to senior full-stack and platform roles, especially in commerce. Email is the fastest way to reach me.
@@ -650,126 +763,3 @@ function Footer({ onMenu }: { onMenu: () => void }) {
   )
 }
 
-function CaseDialog({ study }: { study: CaseStudy }) {
-  const close = useCallback(() => {
-    history.pushState('', document.title, window.location.pathname + window.location.search + '#work')
-    window.dispatchEvent(new HashChangeEvent('hashchange'))
-  }, [])
-  const idx = useMemo(() => work.findIndex((w) => w.slug === study.slug), [study])
-  const next = work[(idx + 1) % work.length]
-
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null
-    document.body.style.overflow = 'hidden'
-    const on = (e: KeyboardEvent) => e.key === 'Escape' && close()
-    window.addEventListener('keydown', on)
-    document.getElementById('case-dialog')?.focus()
-    return () => {
-      document.body.style.overflow = ''
-      window.removeEventListener('keydown', on)
-      prev?.focus?.()
-    }
-  }, [close, study])
-
-  useEffect(() => {
-    document.getElementById('case-dialog')?.scrollTo({ top: 0 })
-  }, [study])
-
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={close} aria-hidden />
-      <article
-        id="case-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="case-title"
-        tabIndex={-1}
-        className="relative h-full w-full max-w-2xl overflow-y-auto border-l border-line bg-bg outline-none"
-        style={{ animation: 'rise .35s cubic-bezier(.2,.7,.2,1)' }}
-      >
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-bg/85 px-6 py-3 backdrop-blur-md">
-          <p className="font-mono text-xs text-faint">case study · {String(idx + 1).padStart(2, '0')}/{String(work.length).padStart(2, '0')}</p>
-          <button onClick={close} className="rounded-md px-2 py-1 font-mono text-xs text-muted transition hover:text-fg" aria-label="Close case study">
-            esc ✕
-          </button>
-        </div>
-        <div className="px-6 py-10 sm:px-10">
-          <p className="font-mono text-[11px] uppercase tracking-wider text-accent">{study.kicker}</p>
-          <h2 id="case-title" className="mt-3 text-3xl font-semibold tracking-tight text-balance">{study.title}</h2>
-          <p className="mt-4 text-lg leading-relaxed text-muted">{study.summary}</p>
-          <div className="mt-6 flex flex-wrap gap-1.5">
-            {study.stack.map((s) => (
-              <Chip key={s}>{s}</Chip>
-            ))}
-          </div>
-
-          <div className="mt-8 rounded-xl border border-line bg-surface p-4">
-            <p className="font-mono text-[11px] uppercase tracking-wider text-faint">Outcome</p>
-            <p className="mt-1 font-medium">{study.outcome}</p>
-          </div>
-
-          <h3 className="mt-10 text-sm font-semibold uppercase tracking-wider text-faint">The problem</h3>
-          <p className="mt-3 leading-relaxed text-muted">{study.problem}</p>
-
-          {study.flow && (
-            <div className="mt-8">
-              <ol className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                {study.flow.map((f, i) => (
-                  <li key={f} className="flex items-center gap-2">
-                    <span className="rounded-md border border-line bg-surface px-2.5 py-1.5">{f}</span>
-                    {i < study.flow!.length - 1 && <span className="text-accent">→</span>}
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-
-          <h3 className="mt-10 text-sm font-semibold uppercase tracking-wider text-faint">{study.slug === 'vendor-debugging' ? 'What I did' : 'What I built'}</h3>
-          <ul className="mt-3 space-y-3">
-            {study.built.map((b) => (
-              <li key={b} className="flex gap-3 leading-relaxed text-muted">
-                <span className="mt-2.5 size-1 shrink-0 rounded-full bg-accent" />
-                {b}
-              </li>
-            ))}
-          </ul>
-
-          {study.decisions && (
-            <>
-              <h3 className="mt-10 text-sm font-semibold uppercase tracking-wider text-faint">Decisions worth noting</h3>
-              <div className="mt-3 space-y-3">
-                {study.decisions.map((d) => (
-                  <div key={d.title} className="rounded-xl border border-line p-4">
-                    <p className="font-medium">{d.title}</p>
-                    <p className="mt-1 text-[15px] leading-relaxed text-muted">{d.body}</p>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          <h3 className="mt-10 text-sm font-semibold uppercase tracking-wider text-faint">Results</h3>
-          <ul className="mt-3 space-y-2">
-            {study.results.map((r) => (
-              <li key={r} className="flex gap-3 leading-relaxed">
-                <span className="text-accent">✓</span>
-                {r}
-              </li>
-            ))}
-          </ul>
-
-          <a
-            href={`#work/${next.slug}`}
-            className="group mt-14 flex items-center justify-between rounded-xl border border-line bg-surface p-5 transition hover:border-faint"
-          >
-            <div>
-              <p className="font-mono text-[11px] text-faint">Next</p>
-              <p className="mt-1 font-medium">{next.title}</p>
-            </div>
-            <Arrow className="text-muted transition group-hover:text-fg" />
-          </a>
-        </div>
-      </article>
-    </div>
-  )
-}

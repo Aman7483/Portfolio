@@ -96,7 +96,7 @@ export const work: CaseStudy[] = [
       'The internal product information platform Dookan’s product team uses instead of Shopify Admin, with a bundle engine built in.',
     stack: ['Flask', 'React', 'MongoDB', 'Shopify Admin GraphQL', 'Plytix API'],
     outcome: 'Product ops run on it daily; hundreds of SKUs per import',
-    flow: ['CSV / form', 'Validation', 'Bundle engine', 'Shopify ×3', 'Plytix write-back'],
+    flow: ['CSV / form', 'Validation', 'Bundle engine', 'Shopify', 'Plytix write-back'],
     problem:
       'Creating and editing products across stores in Shopify Admin was slow and error-prone. Bundles (multi-packs, combos) were assembled by hand, with inventory, pricing and metafields all kept consistent manually.',
     built: [
