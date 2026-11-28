@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://aman7483.github.io/Portfolio/sitemap.xml
